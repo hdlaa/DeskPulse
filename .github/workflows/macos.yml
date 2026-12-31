@@ -1,0 +1,39 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and package DeskPulse
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+      - name: Run Swift Testing
+        run: ./test.sh
+      - name: Build release app
+        run: ./build.sh
+      - name: Verify application bundle
+        run: |
+          plutil -lint DeskPulse.app/Contents/Info.plist
+          test -x DeskPulse.app/Contents/MacOS/DeskPulse
+          test -s DeskPulse.app/Contents/Resources/AppIcon.icns
+          codesign --verify --strict --verbose=2 DeskPulse.app
