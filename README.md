@@ -4,6 +4,17 @@
 
 DeskPulse 是用 SwiftUI 和 AppKit 编写的 macOS 桌面悬浮监视器。小胶囊显示上下行网速，悬停后可以查看资源占用、应用排行、硬件温度和可选的 AI 额度。通过 Swift Package Manager 构建，无第三方包依赖。
 
+[快速开始](#快速开始) · [耗电统计](#耗电统计) · [AI 剩余额度](#ai-剩余额度) · [数据说明](#数据说明)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.jpg">
+    <img src="docs/screenshots/overview-light.jpg" width="672" alt="DeskPulse 网速胶囊和展开的详情卡片。鼠标停在 CPU 行时，右侧显示占用最高的五个应用。">
+  </picture>
+</p>
+
+两组界面预览均使用演示数据和静态背景。实际玻璃效果随桌面背景变化。[查看全部浅色和深色示例](docs/screenshots)
+
 ## 快速开始
 
 面向 Apple Silicon 和 macOS 26，使用 Xcode 26 或包含 Swift 6.2 及以上版本、macOS 26 SDK 的 Command Line Tools。温度按本机能读取的探头显示，各机型可用的项目可能不同。
@@ -15,7 +26,7 @@ cd DeskPulse
 open DeskPulse.app
 ```
 
-仓库只包含源码、测试和构建文件。`./build.sh` 使用 SwiftPM 编译 Release 版本，生成图标、组装应用并验证本机临时签名。它不会安装登录项，也不会申请 Developer ID 签名或公证。更新前请先从胶囊菜单退出旧版。
+`./build.sh` 使用 SwiftPM 编译 Release 版本，生成图标、组装应用并验证本机临时签名。它不会安装登录项，也不会申请 Developer ID 签名或公证。更新前请先从胶囊菜单退出旧版。
 
 ## 使用
 
@@ -23,13 +34,25 @@ open DeskPulse.app
 
 - 悬停在胶囊上查看网速、30 秒趋势、CPU、GPU、内存、电池和硬件温度。移开自动收起。
 - 将鼠标移到 CPU、GPU 或内存行，在旁边查看最多五个用量最高的应用或进程。可以直接移动到排行卡片上。
-- 悬停在「电池」行，切换「应用耗电」和「硬件耗电」，查看最近 24 小时累计读数。「全部」包含接电和电池供电时段，切换到「仅电池」可只看使用电池的时段。下方显示实际记录时长。
 - 单击胶囊或图钉固定详情，再次单击取消固定。
 - 拖动胶囊可跨屏移动，也可以停在菜单栏或程序坞上方。松手时，越界的胶囊会弹回鼠标所在屏幕，避开摄像头遮挡区。开启「减弱动态效果」时直接归位。重启后会记住最终位置。右键胶囊或点详情右上角的「…」可移回右上角或退出。
 - 点击「…」菜单中的「多彩显示」可在指标独立配色和系统单色之间切换。默认开启，重启后保留上次选择。玻璃背景不受配色开关影响。
 - 点击「…」→「开机自动启动」或右键胶囊选择同一项。勾选后，登录这台 Mac 的当前账号时会自动打开 DeskPulse。再次点击取消，当前悬浮窗会继续运行。安装或更新不会主动开启此选项。
 - 菜单每次打开时都读取 macOS 的登录项状态。如果提示需要允许，点该项可前往「系统设置」→「通用」→「登录项与扩展」。自动启动不会恢复 Grok Build 的窗口授权。
 - 不占用程序坞。硬件、网速和排行均在本机计算，不发送给 AI 服务。只有额度查询和 Grok 登录需要联网。
+
+### 耗电统计
+
+把鼠标移到「电池」行，切换「应用耗电」和「硬件耗电」，查看最近 24 小时的累计读数。「全部」包含接电和电池供电时段，选「仅电池」可排除接电时段。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/energy-dark.jpg">
+    <img src="docs/screenshots/energy-light.jpg" width="702" alt="两种耗电视图并排对照。左图按应用的 CPU 能耗排名，右图显示整机耗电、亮屏时长和硬件分项估算。">
+  </picture>
+</p>
+
+这组示例覆盖了 **12 小时 42 分钟**。左图的 **3.68 Wh** 是 Safari 的 CPU 能耗，右图的 **42.60 Wh** 是同期整机耗电估算。两页数据有重叠，不能相加。
 
 ## AI 剩余额度
 
