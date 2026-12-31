@@ -6,26 +6,75 @@ struct TemperatureReading {
     let celsius: Double
 }
 
+/// Detect the available float probes once per SMC connection, independent of the chip name.
+/// Known temperature keys: https://github.com/dkorunic/iSMC/blob/master/src/temp.txt
+struct TemperatureProbes {
+    private let groups: [(label: String, keys: [String])]
+
+    init(supports: (String) -> Bool) {
+        func keys(_ prefix: String, _ suffixes: String) -> Set<String> {
+            Set(suffixes.split(separator: " ").map { prefix + $0 }.filter(supports))
+        }
+
+        var cpu = keys("Tp", """
+            00 04 08 0C 0G 0K 0O 0R 0S 0U 0W 0X 0a 0d 0e 0g 0i 0j 0m 0p 0q 0u 0y
+            12 16 1A 1E 1H 1I 1M 1Q 1U 1g 1i 1k 1m 1o 1q 1s 1v 1y
+            20 21 24 27 28 2A 2C 2D 2G 2K 2O 2S 2W 2a 3a 4a 5a 7a 8a 9a
+            """)
+        cpu.formUnion(keys("Te", "04 08 0C 0G 0K 0R 0a 3a"))
+        var gpu = keys("Tg", """
+            00 04 08 0C 0G 0K 0O 0R 0S 0U 0W 0X 0a 0d 0e 0g 0i 0j 0m 0p 0q 0u 0y
+            12 16 1A 1E 1I 1M 1Q 1U 1Y 1c 1g 1k 1o 1s 1x 21 29 2D 2H 2P 2T 2W 2X
+            2b 2e 2f 2j 2n 2r 33 3B 3F 3J 3R 3V 3Y 3Z 3d 3h 3l 3p 3t 3x 43
+            4D 4G 4P 4S 4V 4Y 4b 4e 4h 4k 50 53 5C 5F 5I 5L 5O 5R 5Y 5b 5h 5q
+            5t 63 66 69 6C 6F 6I 6L 6O 6e 6h 6q 6t 6w 70 73 76 7C 7F 7L
+            """)
+
+        // Some standalone keys are offset or peak copies on paired layouts.
+        // Prefer the primary probe when both exist (e.g. Tg0i and Tg0j on M3).
+        for (primary, copy) in [("Tp0S", "Tp0U"), ("Tp0W", "Tp0X"), ("Tp0e", "Tp0g"),
+                                ("Tp0i", "Tp0j"), ("Tp1H", "Tp1I")] where cpu.contains(primary) {
+            cpu.remove(copy)
+        }
+        for (primary, copy) in [("Tg0R", "Tg0S"), ("Tg0W", "Tg0X"), ("Tg0d", "Tg0e"),
+                                ("Tg0i", "Tg0j"), ("Tg2W", "Tg2X"), ("Tg2e", "Tg2f"),
+                                ("Tg3Y", "Tg3Z")] where gpu.contains(primary) {
+            gpu.remove(copy)
+        }
+
+        // Low Tm keys alone can be memory temperatures. Only include them with
+        // the extended CPU cluster bank, whose keys do not overlap memory probes.
+        let cluster = keys("Tm", "1E 1I 1M 1Q 1U 1Y 1c 1g 1k 1o 1s 1x 21 25 29 2D 2H 2L 2P 2j 2n")
+        if !cluster.isEmpty {
+            cpu.formUnion(cluster)
+            cpu.formUnion(keys("Tm", "00 04 08 0C 0G 0K 0O 0R 0U 0X 0a 0d 0g 0j 0m 0p 0u"))
+        }
+
+        groups = [("CPU", cpu.sorted()), ("GPU", gpu.sorted()),
+                  ("电池", ["TB0T"].filter(supports)), ("SSD", ["TH0x"].filter(supports))]
+    }
+
+    func sample(read: (String) -> Double?, batteryFallback: () -> Double?) -> [TemperatureReading] {
+        groups.compactMap { label, keys in
+            // Keep supported keys even if a core is asleep. Never reuse a previous reading.
+            let peak = keys.compactMap(read).filter { (1...125).contains($0) }.max()
+            guard let value = peak ?? (label == "电池" ? batteryFallback() : nil) else { return nil }
+            return TemperatureReading(label: label, celsius: value)
+        }
+    }
+}
+
 /// Use on one sampling queue. Probe names and the AppleSMC interface are private.
 final class TemperatureReader {
     private var connection: io_connect_t = IO_OBJECT_NULL
-    private var probes: [(label: String, keys: [UInt32])] = []
+    private var probes: TemperatureProbes?
 
     deinit { disconnect() }
 
     func sample() -> [TemperatureReading] {
         if connection == IO_OBJECT_NULL { connect() }
 
-        var readings: [TemperatureReading] = []
-        for group in probes {
-            // Report the hottest valid probe in this sample, never a previous value.
-            let peak = group.keys.compactMap(readTemperature).max()
-            let value = peak ?? (group.label == "电池" ? batteryFallback() : nil)
-            if let value {
-                readings.append(TemperatureReading(label: group.label, celsius: value))
-            }
-        }
-        return readings
+        return probes?.sample(read: readTemperature, batteryFallback: batteryFallback) ?? []
     }
 
     private func connect() {
@@ -38,12 +87,9 @@ final class TemperatureReader {
             }
         }
 
-        // Validate each candidate once. Avoid scanning thousands of unrelated SMC keys.
-        probes = Self.candidates().map { label, names in
-            (label, names.map(Self.fourCC).filter { key in
-                guard let info = query(key, command: .info) else { return false }
-                return info.size == 4 && info.type == Self.fourCC("flt ")
-            })
+        probes = TemperatureProbes { name in
+            guard let info = query(Self.fourCC(name), command: .info) else { return false }
+            return info.size == 4 && info.type == Self.fourCC("flt ")
         }
     }
 
@@ -52,35 +98,13 @@ final class TemperatureReader {
         connection = IO_OBJECT_NULL
     }
 
-    private static func candidates() -> [(String, [String])] {
-        var cpu: [String] = []
-        var gpu: [String] = []
-        var brand = [CChar](repeating: 0, count: 128)
-        var size = brand.count
-        if sysctlbyname("machdep.cpu.brand_string", &brand, &size, nil, 0) == 0,
-           ["Apple M5 Pro", "Apple M5 Max"].contains(String(cString: brand)) {
-            // Observed on Mac17,9. Tm is CPU here but has other meanings on older chips.
-            // Sensor identification: https://github.com/dkorunic/iSMC/blob/master/src/temp.txt
-            func keys(_ prefix: String, _ suffixes: String) -> [String] {
-                suffixes.split(separator: " ").map { prefix + $0 }
-            }
-            cpu = keys("Tp", "00 04 08 0C 0G 0K 0O 0R 0U 0X 0a 0d 0g 0j 0m 0p 0u 0y 1E 1I 1Q 1U 1g")
-                + keys("Tm", "00 04 08 0C 0G 0K 0O 0R 0U 0X 0a 0d 0g 0j 0m 0p 0u 1E 1I")
-                + keys("Tm", "1M 1Q 1U 1Y 1c 1g 1k 1o 1s 1x 21 25 29 2D 2H 2L 2P 2j 2n")
-            gpu = keys("Tg", "08 0C 0O 0R 0U 0X 0a 0d 0g 0j 12 16 1I 1M 1Q 1U 1Y 1c 1k 1o 1x")
-                + keys("Tg", "29 2D 2P 2T 2X 2b 2f 2j 2n 2r 3B 3F 3R 3V 3Z 3d 3h 3l 3t 3x 43")
-        }
-        return [("CPU", cpu), ("GPU", gpu), ("电池", ["TB0T"]), ("SSD", ["TH0x"])]
-    }
-
     private static func fourCC(_ name: String) -> UInt32 {
         name.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
     }
 
-    private func readTemperature(_ key: UInt32) -> Double? {
-        guard let data = query(key, command: .read) else { return nil }
-        let value = Double(Float(bitPattern: data.payload.0))
-        return (1...125).contains(value) ? value : nil
+    private func readTemperature(_ name: String) -> Double? {
+        guard let data = query(Self.fourCC(name), command: .read) else { return nil }
+        return Double(Float(bitPattern: data.payload.0))
     }
 
     private func batteryFallback() -> Double? {

@@ -6,7 +6,7 @@ DeskPulse 是用 SwiftUI 和 AppKit 编写的 macOS 桌面悬浮监视器。小�
 
 ## 快速开始
 
-面向 Apple Silicon 和 macOS 26，使用 Xcode 26 或包含 Swift 6.2 及以上版本、macOS 26 SDK 的 Command Line Tools。温度读取以 M5 Pro 为主要测试机型，其他机型可能缺少部分读数。
+面向 Apple Silicon 和 macOS 26，使用 Xcode 26 或包含 Swift 6.2 及以上版本、macOS 26 SDK 的 Command Line Tools。温度按本机能读取的探头显示，各机型可用的项目可能不同。
 
 ```sh
 git clone https://github.com/hdlaa/DeskPulse.git
@@ -55,7 +55,7 @@ open DeskPulse.app
 
 排行会合并同一个应用包内的辅助进程，尽量把其他子进程归入所属应用。无法归属的进程按进程名汇总。受权限和驱动限制，部分系统服务可能缺失。只列出采样期间有用量的条目。
 
-CPU 和 GPU 的温度探头按 M5 Pro / M5 Max 的映射筛选，已在 Mac17,9 上实测。AppleSMC、驱动利用率和 GPU 客户端时间都依赖非公开的接口或字段，系统更新后可能变化。探头映射参考 [iSMC 传感器记录](https://github.com/dkorunic/iSMC/blob/master/src/temp.txt#L1514-L1760)，GPU 计时参考 [AGX 客户端计数说明](https://github.com/adammikulis/metal-smi)。
+连接 AppleSMC 时，应用会逐项检查已知温度探头的类型和长度，无需匹配芯片名称。每次刷新会隐藏缺少有效读数的项目，全部不可用时隐藏温度栏。AppleSMC、驱动利用率和 GPU 客户端时间都依赖非公开的接口或字段，系统更新后可能变化。探头映射参考 [iSMC 传感器记录](https://github.com/dkorunic/iSMC/blob/master/src/temp.txt)，GPU 计时参考 [AGX 客户端计数说明](https://github.com/adammikulis/metal-smi)。
 
 ## 开发与测试
 
@@ -69,4 +69,4 @@ CPU 和 GPU 的温度探头按 M5 Pro / M5 Max 的映射筛选，已在 Mac17,9 
 | `./test.sh --ui` | 在有图形桌面的本机额外测试悬浮窗、菜单和离线 WebKit 页面 |
 | `./build.sh` | 在仓库根目录生成并验证 `DeskPulse.app` |
 
-推送至 `main` 或提交拉取请求时，[GitHub Actions](.github/workflows/macos.yml) 在 macOS 26 上运行单元测试、打包并校验签名。单元测试覆盖网络计数、历史记录、电池状态、面板布局、进程汇总和额度解析。额外的本机界面测试使用模拟指针坐标和模拟登录项服务，不更改系统登录项、不移动系统鼠标、不登录账号。
+推送至 `main` 或提交拉取请求时，[GitHub Actions](.github/workflows/macos.yml) 在 macOS 26 上运行单元测试、打包并校验签名。单元测试覆盖网络计数、历史记录、电池状态、温度探头筛选、面板布局、进程汇总和额度解析。额外的本机界面测试使用模拟指针坐标和模拟登录项服务，不更改系统登录项、不移动系统鼠标、不登录账号。

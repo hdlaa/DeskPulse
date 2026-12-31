@@ -68,6 +68,10 @@ struct HoverChecks {
         hover(CGPoint(x: card.frame.midX, y: card.frame.maxY - 40))
         await pause(760)
         #expect(card.isVisible && !list.isVisible)
+        let detail = try #require(card.contentView as? NSHostingView<DetailCard>)
+        let temperatures = try #require(detail.rootView.dashboard.snapshot.temperatures)
+        #expect(temperatures.allSatisfy { (1...125).contains($0.celsius) })
+        print("Temperature groups:", temperatures.map(\.label))
         for (index, metric) in Metric.allCases.enumerated() {
             hover(CGPoint(x: card.frame.midX, y: card.frame.maxY - CGFloat(178 + 39 * index)))
             await pause(300)

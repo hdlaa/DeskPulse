@@ -162,8 +162,10 @@ struct DetailCard: View {
             .padding(.horizontal, 3)
             .padding(.top, 10)
 
-            Divider().padding(.top, 8).padding(.bottom, 14)
-            TemperatureStrip(readings: data.temperatures)
+            if let readings = data.temperatures, !readings.isEmpty {
+                Divider().padding(.top, 8).padding(.bottom, 14)
+                TemperatureStrip(readings: readings)
+            }
             Divider().padding(.top, 12).padding(.bottom, 9)
             AIUsageStrip(usage: usage, grok: usage.grok, desktop: usage.desktop)
         }
@@ -328,31 +330,26 @@ private struct GaugeRow: View {
 }
 
 private struct TemperatureStrip: View {
-    let readings: [TemperatureReading]?
+    let readings: [TemperatureReading]
 
     var body: some View {
         HStack(spacing: 0) {
-            if let readings, !readings.isEmpty {
-                ForEach(readings, id: \.label) { reading in
-                    VStack(spacing: 3) {
-                        Text(reading.label)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.primary.opacity(0.78))
-                        HStack(alignment: .firstTextBaseline, spacing: 2) {
-                            Text("\(Int(reading.celsius.rounded()))")
-                                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                            Text("°C").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
-                        }
+            ForEach(readings, id: \.label) { reading in
+                VStack(spacing: 3) {
+                    Text(reading.label)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.78))
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(Int(reading.celsius.rounded()))")
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                        Text("°C").font(.system(size: 12, weight: .medium)).foregroundStyle(.primary.opacity(0.78))
                     }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .help("\(reading.label)  \(String(format: "%.1f", reading.celsius)) °C" +
-                          (["CPU", "GPU"].contains(reading.label) ? "（当前最高探头读数）" : ""))
                 }
-            } else {
-                Label(readings == nil ? "正在读取温度…" : "温度传感器不可用", systemImage: "thermometer.medium")
-                    .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+                .help("\(reading.label)  \(String(format: "%.1f", reading.celsius)) °C" +
+                      (["CPU", "GPU"].contains(reading.label) ? "（当前最高探头读数）" : ""))
             }
         }
         .frame(height: 39)
