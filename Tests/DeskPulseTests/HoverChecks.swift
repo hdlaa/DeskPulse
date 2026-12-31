@@ -47,6 +47,7 @@ struct HoverChecks {
             for window in [pill, card, list] { window.orderOut(nil) }
         }
         widget.start()
+        pill.level = NSWindow.Level(rawValue: -1)
         checkLoginMenu(widget, service)
         let saved = UserDefaults.standard.object(forKey: "Multicolor")
         widget.toggleMulticolor()
@@ -108,6 +109,84 @@ struct HoverChecks {
         hover(outside)
         await pause(640)
         #expect(!card.isVisible && !list.isVisible)
+        pill.alphaValue = 0
+        try await checkDragging(widget, pill: pill, card: card) { point = $0 }
+    }
+
+    private func checkDragging(_ widget: Widget, pill: NSWindow, card: NSWindow,
+                               setPointer: (CGPoint) -> Void) async throws {
+        let screen = try #require(pill.screen)
+        let host = try #require(pill.contentView)
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "PillOrigin")
+        defer { defaults.set(saved, forKey: "PillOrigin") }
+        let bounds = screen.frame
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let upperRight = CGPoint(x: bounds.maxX - 1, y: bounds.maxY - 1)
+
+        // Send events directly to this test panel, without moving the system pointer.
+        func send(_ type: NSEvent.EventType, at point: CGPoint) throws {
+            setPointer(point)
+            let event = try #require(NSEvent.mouseEvent(with: type, location: pill.convertPoint(fromScreen: point),
+                                                      modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: pill.windowNumber, context: nil, eventNumber: 1,
+                                                      clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseDown: host.mouseDown(with: event)
+            case .leftMouseDragged: host.mouseDragged(with: event)
+            case .leftMouseUp: host.mouseUp(with: event)
+            default: Issue.record("Unexpected mouse event")
+            }
+        }
+        try send(.leftMouseDown, at: CGPoint(x: pill.frame.midX, y: pill.frame.midY))
+        try send(.leftMouseDragged, at: upperRight)
+        #expect(pill.frame.midX == upperRight.x && pill.frame.midY == upperRight.y)
+        #expect(pill.frame.maxX > bounds.maxX && pill.frame.maxY > bounds.maxY)
+        try send(.leftMouseUp, at: upperRight)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(bounds.contains(pill.frame))
+        } else {
+            #expect(!bounds.contains(pill.frame))
+        }
+        setPointer(CGPoint(x: -10000, y: -10000))
+        await pause(420)
+        #expect(pill.frame.maxX == bounds.maxX && pill.frame.maxY == bounds.maxY)
+        #expect(!card.isVisible)
+        let settled = pill.frame
+        widget.restorePosition()
+        #expect(pill.frame == settled)
+        #expect(pill.level == .statusBar || screen.visibleFrame.contains(settled))
+
+        // Start a second drag before the first animation can settle.
+        let lowerLeft = CGPoint(x: bounds.minX + 1, y: bounds.minY + 1)
+        try send(.leftMouseDown, at: CGPoint(x: pill.frame.midX, y: pill.frame.midY))
+        try send(.leftMouseDragged, at: lowerLeft)
+        #expect(pill.frame.minX < bounds.minX && pill.frame.minY < bounds.minY)
+        try send(.leftMouseUp, at: lowerLeft)
+        let anchor = CGPoint(x: lowerLeft.x - pill.frame.minX, y: lowerLeft.y - pill.frame.minY)
+        try send(.leftMouseDown, at: lowerLeft)
+        try send(.leftMouseDragged, at: center)
+        try send(.leftMouseUp, at: center)
+        setPointer(CGPoint(x: -10000, y: -10000))
+        await pause(380)
+        #expect(pill.frame.origin == CGPoint(x: center.x - anchor.x, y: center.y - anchor.y))
+        #expect(pill.level == .floating)
+        #expect(screen.visibleFrame.contains(card.frame))
+        #expect(!card.frame.intersects(pill.frame))
+
+        // A pinned card follows the pill but stays out of the menu bar and Dock.
+        widget.togglePin()
+        let right = CGPoint(x: bounds.maxX - 1, y: bounds.midY)
+        try send(.leftMouseDown, at: CGPoint(x: pill.frame.midX, y: pill.frame.midY))
+        try send(.leftMouseDragged, at: right)
+        #expect(card.isVisible && screen.visibleFrame.contains(card.frame))
+        try send(.leftMouseUp, at: right)
+        setPointer(CGPoint(x: -10000, y: -10000))
+        await pause(380)
+        #expect(pill.frame.maxX == bounds.maxX)
+        #expect(card.isVisible && screen.visibleFrame.contains(card.frame))
+        #expect(!card.frame.intersects(pill.frame))
+        widget.togglePin()
     }
 
     private func checkLoginMenu(_ widget: Widget, _ service: TestLoginService) {

@@ -1,13 +1,21 @@
 import AppKit
+import QuartzCore
 import ServiceManagement
 import SwiftUI
 
-/// The two panels can be hovered and clicked while another app keeps keyboard focus.
+/// Floating panels can be hovered and clicked while another app keeps keyboard focus.
 private final class FloatingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    init(title: String, size: CGSize) {
+    private let freePlacement: Bool
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        freePlacement ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    init(title: String, size: CGSize, freePlacement: Bool = false) {
+        self.freePlacement = freePlacement
         super.init(contentRect: CGRect(origin: .zero, size: size),
                    styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
@@ -57,8 +65,7 @@ private class TrackingHost<Content: View>: NSHostingView<Content> {
 }
 
 private final class PillHost: TrackingHost<SpeedPill> {
-    var onDrag: ((CGPoint) -> Void)?
-    var onDrop: (() -> Void)?
+    var onDrag: ((_ anchor: CGPoint, _ ended: Bool) -> Void)?
     var onClick: (() -> Void)?
     var onMenu: (() -> Void)?
     private var anchor: CGPoint?
@@ -78,19 +85,17 @@ private final class PillHost: TrackingHost<SpeedPill> {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let anchor, let window else { return }
-        let pointer = NSEvent.mouseLocation
-        let point = CGPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y)
-        let origin = window.frame.origin
-        guard moved || hypot(point.x - origin.x, point.y - origin.y) > 3 else { return }
+        guard let anchor else { return }
+        let point = event.locationInWindow
+        guard moved || hypot(point.x - anchor.x, point.y - anchor.y) > 3 else { return }
         moved = true
-        onDrag?(point)
+        onDrag?(anchor, false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard anchor != nil else { return }
-        anchor = nil
-        if moved { onDrop?() } else { onClick?() }
+        guard let anchor else { return }
+        self.anchor = nil
+        if moved { onDrag?(anchor, true) } else { onClick?() }
     }
 
     override func rightMouseDown(with event: NSEvent) { onMenu?() }
@@ -102,13 +107,15 @@ final class Widget: NSObject {
     private let usage: AIUsage
     private let loginItem: LoginItem
     private lazy var monitor = Monitor(model)
-    private let pill = FloatingPanel(title: "DeskPulse 网速", size: SpeedPill.size)
+    private let pill = FloatingPanel(title: "DeskPulse 网速", size: SpeedPill.size, freePlacement: true)
     private let card = FloatingPanel(title: "DeskPulse 详情", size: DetailCard.size)
     private let leaders = FloatingPanel(title: "DeskPulse 应用排行", size: RankingCard.size)
     private let originKey = "PillOrigin"
     private let pointer: () -> CGPoint
     private var pending: DispatchWorkItem?
     private var dragging = false
+    private var rebound: (link: CADisplayLink, start: CFTimeInterval, origin: CGPoint,
+                          target: CGRect, screen: NSScreen)?
     private var menuOpen = false
     private var expanded = false
     private var rowFrames: [Metric: CGRect] = [:]
@@ -125,8 +132,7 @@ final class Widget: NSObject {
         speed.onHoverChange = { [weak self] in self?.hoverChanged() }
         speed.onClick = { [weak self] in self?.togglePin() }
         speed.onMenu = { [weak self] in self?.showMenu() }
-        speed.onDrag = { [weak self] in self?.drag(to: $0) }
-        speed.onDrop = { [weak self] in self?.endDrag() }
+        speed.onDrag = { [weak self] anchor, ended in self?.drag(from: anchor, ended: ended) }
         speed.sizingOptions = []
         pill.contentView = speed
     }
@@ -155,16 +161,17 @@ final class Widget: NSObject {
     }
 
     @objc private func didWake(_ notification: Notification) {
-        dragging = false
         restorePosition()
     }
 
     func restorePosition() {
+        cancelRebound()
+        dragging = false
         defer { hoverChanged() }
         if let saved = UserDefaults.standard.string(forKey: originKey) {
             let rect = CGRect(origin: NSPointFromString(saved), size: SpeedPill.size)
             if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) }) {
-                move(rect, on: screen)
+                move(restingFrame(rect, on: screen), on: screen)
                 return
             }
         }
@@ -173,7 +180,7 @@ final class Widget: NSObject {
 
     @objc private func resetPosition() {
         UserDefaults.standard.removeObject(forKey: originKey)
-        moveToCorner()
+        restorePosition()
     }
 
     private func moveToCorner() {
@@ -184,28 +191,81 @@ final class Widget: NSObject {
                     width: size.width, height: size.height), on: screen)
     }
 
-    private func move(_ rect: CGRect, on screen: NSScreen) {
-        let area = screen.visibleFrame.insetBy(dx: 6, dy: 6)
-        let frame = Placement.fit(rect, in: area)
-        pill.setFrame(frame, display: true)
+    private func restingFrame(_ frame: CGRect, on screen: NSScreen) -> CGRect {
+        var cutout: CGRect?
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            cutout = CGRect(x: left.maxX, y: left.minY, width: right.minX - left.maxX, height: left.height)
+        } else if screen.safeAreaInsets.top > 0 {
+            let top = screen.safeAreaInsets.top
+            cutout = CGRect(x: screen.frame.minX, y: screen.frame.maxY - top,
+                            width: screen.frame.width, height: top)
+        }
+        return Placement.restingPill(frame, in: screen.frame, avoiding: cutout)
+    }
+
+    private func move(_ frame: CGRect, on screen: NSScreen) {
+        // Keep the pill reachable over the Dock and menu bar, but not the detail panels.
+        let visible = screen.visibleFrame
+        let level: NSWindow.Level = visible.contains(frame) ? .floating : .statusBar
+        if pill.level != level { pill.level = level }
+        pill.setFrameOrigin(frame.origin)
+        // While moving, only lay out panels that are actually following the pill.
+        guard !dragging || expanded else { return }
+        let area = visible.insetBy(dx: 6, dy: 6)
         card.setFrame(Placement.card(of: DetailCard.size, nextTo: frame, in: area), display: expanded)
+        guard !dragging else { return }
         leaders.setFrame(Placement.rankings(of: RankingCard.size, beside: card.frame, avoiding: frame, in: area),
                          display: leaders.isVisible)
     }
 
-    private func drag(to point: CGPoint) {
-        pending?.cancel()
-        dragging = true
-        hideRanking()
-        if !model.pinned { setExpanded(false) }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-                ?? pill.screen else { return }
-        move(CGRect(origin: point, size: SpeedPill.size), on: screen)
+    private func drag(from anchor: CGPoint, ended: Bool) {
+        let cursor = pointer()
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cursor) })
+                ?? pill.screen ?? NSScreen.main else { return }
+        cancelRebound()
+        if !dragging {
+            dragging = true
+            pending?.cancel()
+            hideRanking()
+            if !model.pinned { setExpanded(false) }
+        }
+        let origin = CGPoint(x: cursor.x - anchor.x, y: cursor.y - anchor.y)
+        let frame = CGRect(origin: origin, size: SpeedPill.size)
+        move(frame, on: screen)
+        guard ended else { return }
+
+        // Persist the destination, even if the app quits partway through a rebound.
+        let target = restingFrame(frame, on: screen)
+        UserDefaults.standard.set(NSStringFromPoint(target.origin), forKey: originKey)
+        guard frame != target, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            finishDrag(at: target, on: screen)
+            return
+        }
+        let link = screen.displayLink(target: self, selector: #selector(advanceRebound(_:)))
+        rebound = (link, CACurrentMediaTime(), origin, target, screen)
+        link.add(to: .main, forMode: .common)
     }
 
-    private func endDrag() {
+    @objc private func advanceRebound(_ link: CADisplayLink) {
+        guard let bounce = rebound, bounce.link === link else { return }
+        let progress = (CACurrentMediaTime() - bounce.start) / 0.24
+        if progress >= 1 {
+            finishDrag(at: bounce.target, on: bounce.screen)
+        } else {
+            let point = Placement.reboundOrigin(from: bounce.origin, to: bounce.target.origin, progress: progress)
+            move(CGRect(origin: point, size: SpeedPill.size), on: bounce.screen)
+        }
+    }
+
+    private func cancelRebound() {
+        rebound?.link.invalidate()
+        rebound = nil
+    }
+
+    private func finishDrag(at target: CGRect, on screen: NSScreen) {
+        cancelRebound()
         dragging = false
-        UserDefaults.standard.set(NSStringFromPoint(pill.frame.origin), forKey: originKey)
+        move(target, on: screen)
         hoverChanged()
     }
 

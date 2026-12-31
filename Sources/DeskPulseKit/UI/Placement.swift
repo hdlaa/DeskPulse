@@ -24,6 +24,29 @@ enum Placement {
         return rect
     }
 
+    /// Only settle on release. Dock and menu bar margins do not shrink the drag surface.
+    static func restingPill(_ frame: CGRect, in screen: CGRect, avoiding cutout: CGRect?) -> CGRect {
+        let fitted = fit(frame, in: screen)
+        guard let cutout, fitted.intersects(cutout) else { return fitted }
+
+        // Retreat to the closest side of the camera housing, or just below it.
+        let left = fitted.offsetBy(dx: cutout.minX - fitted.maxX, dy: 0)
+        let right = fitted.offsetBy(dx: cutout.maxX - fitted.minX, dy: 0)
+        let below = fitted.offsetBy(dx: 0, dy: cutout.minY - fitted.maxY)
+        func distance(_ rect: CGRect) -> CGFloat {
+            hypot(rect.minX - frame.minX, rect.minY - frame.minY)
+        }
+        return [below, left, right].filter(screen.contains).min { distance($0) < distance($1) } ?? fitted
+    }
+
+    /// Ease out, travel a few points past the edge, then settle exactly on it.
+    static func reboundOrigin(from start: CGPoint, to end: CGPoint, progress: CGFloat) -> CGPoint {
+        let t = min(1, max(0, progress))
+        let remaining = (1 - t) * (1 - t) * (1 - 2 * t)
+        return CGPoint(x: end.x + (start.x - end.x) * remaining,
+                       y: end.y + (start.y - end.y) * remaining)
+    }
+
     static func card(of size: CGSize, nextTo pill: CGRect, in area: CGRect) -> CGRect {
         let gap: CGFloat = 7
         var rect = CGRect(origin: .zero, size: size)

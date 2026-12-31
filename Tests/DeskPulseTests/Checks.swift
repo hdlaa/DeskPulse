@@ -70,6 +70,37 @@ struct Checks {
         #expect(snapshot.current == nil)
     }
 
+    @Test func pillFitsPhysicalEdgesAndAvoidsCamera() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let camera = CGRect(x: 665, y: 950, width: 185, height: 32)
+        func settle(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            Placement.restingPill(CGRect(x: x, y: y, width: 178, height: 34),
+                                  in: screen, avoiding: camera).origin
+        }
+        #expect(settle(427, 510) == CGPoint(x: 427, y: 510))
+        #expect(settle(1334, 120) == CGPoint(x: 1334, y: 120)) // over a right-hand Dock
+        #expect(settle(-80, -20) == .zero)
+        #expect(settle(1450, 974) == CGPoint(x: 1334, y: 948))
+        #expect(settle(590, 948) == CGPoint(x: 590, y: 916))
+        #expect(settle(490, 948) == CGPoint(x: 487, y: 948))
+        #expect(settle(849, 948) == CGPoint(x: 850, y: 948))
+        let second = CGRect(x: -1440, y: -180, width: 1440, height: 900)
+        let crossing = CGRect(x: -45, y: 715, width: 178, height: 34)
+        #expect(Placement.restingPill(crossing, in: second, avoiding: nil).origin == CGPoint(x: -178, y: 686))
+        #expect(Placement.restingPill(crossing, in: screen, avoiding: camera).origin == CGPoint(x: 0, y: 715))
+    }
+
+    @Test func reboundHasExactEndpointsAndSmallOvershoot() {
+        func position(_ t: CGFloat) -> CGPoint {
+            Placement.reboundOrigin(from: CGPoint(x: -100, y: 80), to: CGPoint(x: 0, y: 80), progress: t)
+        }
+        #expect(position(0) == CGPoint(x: -100, y: 80))
+        #expect(position(0.25).x > -100 && position(0.25).x < 0)
+        #expect(position(0.7).x > 0 && position(0.7).x < 4)
+        #expect(position(1) == CGPoint(x: 0, y: 80))
+        #expect(position(1.5) == position(1))
+    }
+
     @Test func panelsStayOnScreenWithoutOverlapping() {
         let cardSize = CGSize(width: 304, height: 532)
         for area in [CGRect(x: 0, y: 35, width: 1440, height: 840),
