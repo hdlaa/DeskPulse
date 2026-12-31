@@ -9,9 +9,11 @@ final class AIUsage: ObservableObject {
     private var attempted: Date?
     private var timer: Timer?
     private let enabled: Bool
+    private let readCodex: @Sendable () -> CodexQuota?
 
-    init(enabled: Bool = true) {
+    init(enabled: Bool = true, readCodex: @escaping @Sendable () -> CodexQuota? = { CodexQuota.read() }) {
         self.enabled = enabled
+        self.readCodex = readCodex
     }
 
     // Query on first reveal, then at most once per five minutes while the card is open.
@@ -26,16 +28,17 @@ final class AIUsage: ObservableObject {
     }
 
     func refresh(force: Bool = false) {
-        guard enabled else { return }
+        guard enabled, !checking else { return }
         if !desktop.active && desktop.reading == nil { grok.refresh(force: force) }
-        guard !checking else { return }
         let reset = codex?.windows.contains { ($0.reset ?? .distantFuture) <= Date() } ?? false
         if !force, !reset, let attempted, Date().timeIntervalSince(attempted) < 300 { return }
         attempted = Date()
         checking = true
-        DispatchQueue.global(qos: .utility).async {
-            let result = CodexQuota.read()
-            DispatchQueue.main.async { [weak self] in
+        // Make even a fast manual refresh perceptible. Start the request immediately.
+        let earliestFinish = DispatchTime.now() + (force ? 0.45 : 0)
+        DispatchQueue.global(qos: .utility).async { [readCodex] in
+            let result = readCodex()
+            DispatchQueue.main.asyncAfter(deadline: earliestFinish) { [weak self] in
                 self?.codex = result
                 self?.checking = false
             }
@@ -64,6 +67,7 @@ struct AIUsageStrip: View {
     @ObservedObject var desktop: GrokWindow
     @AppStorage("Multicolor") private var multicolor = true
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let chatIcon = NSWorkspace.shared.icon(forFile: "/Applications/ChatGPT.app")
     private static let grokIcon = NSWorkspace.shared.icon(forFile: "/Applications/Grok Build.app")
 
@@ -72,14 +76,20 @@ struct AIUsageStrip: View {
             HStack {
                 Text("AI 剩余额度").font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button { usage.refresh(force: true) } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
-                        .frame(width: 24, height: 20).contentShape(Rectangle())
+                if usage.checking || grok.loading {
+                    refreshProgress
+                        .accessibilityElement(children: .ignore)
+                        .help("正在刷新 AI 额度…")
+                        .accessibilityLabel("正在刷新 AI 额度")
+                } else {
+                    Button { usage.refresh(force: true) } label: {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium))
+                            .frame(width: 24, height: 20).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("刷新 AI 额度")
+                    .accessibilityLabel("刷新 AI 额度")
                 }
-                .buttonStyle(.plain)
-                .disabled(usage.checking || grok.loading)
-                .help("刷新 AI 额度")
-                .accessibilityLabel("刷新 AI 额度")
             }
             .frame(height: 20)
             let windows = usage.codex?.windows ?? []
@@ -115,6 +125,26 @@ struct AIUsageStrip: View {
         }
         .padding(.horizontal, 3)
         .frame(height: 118)
+    }
+
+    @ViewBuilder private var refreshProgress: some View {
+        if reduceMotion {
+            Text("刷新中…").font(.system(size: 11))
+        } else {
+            // Limit redraws to the small, visible spinner and stop with the request.
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                let cycle = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.8)
+                ZStack {
+                    Circle().stroke(.primary.opacity(0.16), lineWidth: 1.8)
+                    Circle().trim(from: 0, to: 0.72)
+                        .stroke(multicolor ? Color.teal.metricText(in: scheme) : .primary,
+                                style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .rotationEffect(.degrees(cycle * 450))
+                }
+                .frame(width: 13, height: 13)
+            }
+            .frame(width: 24, height: 20)
+        }
     }
 
     private var teamRow: some View {

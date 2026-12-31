@@ -1,12 +1,17 @@
 import Foundation
 
 enum Metric: String, CaseIterable {
-    case cpu = "CPU", gpu = "GPU", memory = "内存"
+    case cpu = "CPU", gpu = "GPU", memory = "内存", battery = "电池"
 
     func format(_ value: Double) -> String {
         switch self {
         case .cpu: return value < 0.1 ? "<0.1%" : String(format: "%.1f%%", value)
         case .gpu: return value < 0.1 ? "<0.1 ms/s" : String(format: "%.1f ms/s", value)
+        case .battery:
+            if value == 0 { return "0 mWh" }
+            if value < 0.01 { return "<0.01 mWh" }
+            if value < 1_000 { return String(format: value < 10 ? "%.2f mWh" : "%.1f mWh", value) }
+            return String(format: "%.2f Wh", value / 1_000)
         case .memory:
             return value >= 1_073_741_824
                 ? String(format: "%.2f GB", value / 1_073_741_824)
@@ -37,19 +42,13 @@ final class RankingReader {
                          cores: ProcessInfo.processInfo.activeProcessorCount, first: firstSample)
     }
 
-    private struct Owner: Hashable {
+    struct Owner: Hashable {
         let name: String
         let bundle: String?
     }
 
-    static func rank(processes: [ProcessUsage], gpu: [pid_t: GPUProcessUsage]?,
-                     cores: Int, first: Bool) -> [Metric: Ranking] {
+    static func owners(of processes: [ProcessUsage]) -> [pid_t: Owner] {
         let byPID = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { _, last in last })
-        var owners: [pid_t: Owner] = [:]
-        var cpuByApp: [Owner: Double] = [:]
-        var memoryByApp: [Owner: Double] = [:]
-        var gpuByApp: [Owner: Double] = [:]
-
         // The outermost app also owns nested helper apps (e.g. browser renderers).
         // For binaries outside a bundle, walk a bounded parent chain to find the host.
         func owner(of process: ProcessUsage) -> Owner {
@@ -66,9 +65,18 @@ final class RankingReader {
             return Owner(name: process.name, bundle: nil)
         }
 
+        return byPID.mapValues(owner)
+    }
+
+    static func rank(processes: [ProcessUsage], gpu: [pid_t: GPUProcessUsage]?,
+                     cores: Int, first: Bool) -> [Metric: Ranking] {
+        let owners = owners(of: processes)
+        var cpuByApp: [Owner: Double] = [:]
+        var memoryByApp: [Owner: Double] = [:]
+        var gpuByApp: [Owner: Double] = [:]
+
         for process in processes {
-            let app = owner(of: process)
-            owners[process.pid] = app
+            guard let app = owners[process.pid] else { continue }
             memoryByApp[app, default: 0] += Double(process.physicalBytes)
             if let cpu = process.cpuPercent {
                 cpuByApp[app, default: 0] += cpu / Double(max(1, cores))

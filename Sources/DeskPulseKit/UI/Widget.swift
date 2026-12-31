@@ -106,7 +106,7 @@ final class Widget: NSObject {
     private let model = Dashboard()
     private let usage: AIUsage
     private let loginItem: LoginItem
-    private lazy var monitor = Monitor(model)
+    private let monitor: Monitor
     private let pill = FloatingPanel(title: "DeskPulse 网速", size: SpeedPill.size, freePlacement: true)
     private let card = FloatingPanel(title: "DeskPulse 详情", size: DetailCard.size)
     private let leaders = FloatingPanel(title: "DeskPulse 应用排行", size: RankingCard.size)
@@ -123,7 +123,9 @@ final class Widget: NSObject {
     private var requested: Metric?
 
     init(enableQuotas: Bool = true, loginService: LoginItemService = SMAppService.mainApp,
+         energyDirectory: URL? = EnergyTracker.directory,
          pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        monitor = Monitor(model, energyDirectory: energyDirectory)
         usage = AIUsage(enabled: enableQuotas)
         loginItem = LoginItem(service: loginService)
         self.pointer = pointer
@@ -214,7 +216,12 @@ final class Widget: NSObject {
         let area = visible.insetBy(dx: 6, dy: 6)
         card.setFrame(Placement.card(of: DetailCard.size, nextTo: frame, in: area), display: expanded)
         guard !dragging else { return }
-        leaders.setFrame(Placement.rankings(of: RankingCard.size, beside: card.frame, avoiding: frame, in: area),
+        placeRanking(in: area)
+    }
+
+    private func placeRanking(in area: CGRect) {
+        let size = RankingCard.size(for: model.selected)
+        leaders.setFrame(Placement.rankings(of: size, beside: card.frame, avoiding: pill.frame, in: area),
                          display: leaders.isVisible)
     }
 
@@ -307,6 +314,9 @@ final class Widget: NSObject {
             guard let self, self.expanded, self.requested == metric else { return }
             guard let metric else { self.hideRanking(); return }
             self.model.selected = metric
+            if let screen = self.pill.screen ?? self.card.screen {
+                self.placeRanking(in: screen.visibleFrame.insetBy(dx: 6, dy: 6))
+            }
             if !self.leaders.isVisible {
                 let view = TrackingHost(rootView: RankingCard(dashboard: self.model))
                 view.onHoverChange = { [weak self] in self?.hoverChanged() }

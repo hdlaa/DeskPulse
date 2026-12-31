@@ -34,7 +34,7 @@ struct HoverChecks {
         if !app.isRunning { app.finishLaunching() }
         var point = CGPoint(x: -10000, y: -10000)
         let service = TestLoginService()
-        let widget = Widget(enableQuotas: false, loginService: service) { point }
+        let widget = Widget(enableQuotas: false, loginService: service, energyDirectory: nil) { point }
         func panel(_ suffix: String) -> NSWindow {
             NSApp.windows.first { $0.title == "DeskPulse " + suffix }!
         }
@@ -79,8 +79,21 @@ struct HoverChecks {
             #expect(list.isVisible && card.isVisible && !card.frame.intersects(list.frame))
             let view = try #require(list.contentView as? NSHostingView<RankingCard>)
             let model = view.rootView.dashboard
+            #expect(list.frame.size == RankingCard.size(for: metric))
             #expect(model.selected == metric, "Wrong row for \(metric)")
-            if case .measured(let rows) = model.snapshot.rankings[metric] {
+            if metric == .battery {
+                for _ in 0..<110 {
+                    guard case .collecting = model.snapshot.energy.all else { break }
+                    await pause(100)
+                }
+                if case .collecting = model.snapshot.energy.all { Issue.record("Energy sampling did not finish") }
+                let hardware = model.snapshot.energy.hardware
+                #expect(hardware.seconds > 0)
+                #expect(hardware.mWh.values.allSatisfy { $0.isFinite && $0 >= 0 })
+                print("Hardware groups:", hardware.mWh.keys.map(\.rawValue).sorted())
+            }
+            let ranking = metric == .battery ? model.snapshot.energy.all : model.snapshot.rankings[metric]
+            if case .measured(let rows) = ranking {
                 #expect(rows.count <= 5)
                 #expect(rows.map(\.value) == rows.map(\.value).sorted(by: >))
                 print("\(metric.rawValue): \(rows.count) entries")
@@ -216,6 +229,24 @@ struct HoverChecks {
         service.status = .requiresApproval
         _ = menu(.off, approval: true)
         #expect(service.changes == [true, false])
+    }
+
+    @Test func manualRefreshShowsProgressAndRecovers() async {
+        for success in [true, false] {
+            let usage = AIUsage { success ? CodexQuota(windows: []) : nil }
+            let strip = AIUsageStrip(usage: usage, grok: usage.grok, desktop: usage.desktop)
+            let host = NSHostingView(rootView: strip)
+            host.frame = CGRect(x: 0, y: 0, width: 268, height: 118)
+            usage.refresh(force: true)
+            usage.refresh(force: true)
+            host.layoutSubtreeIfNeeded()
+            #expect(usage.checking)
+            await pause(140)
+            #expect(usage.checking)
+            await pause(530)
+            #expect(!usage.checking)
+            #expect((usage.codex != nil) == success)
+        }
     }
 
     @Test func offlineUsagePage() async {

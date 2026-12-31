@@ -153,11 +153,9 @@ struct DetailCard: View {
                 resource(.cpu, percent: data.usage?.cpuPercent)
                 resource(.gpu, percent: data.usage?.gpuPercent)
                 resource(.memory, percent: data.usage?.memoryPercent, subtitle: data.memoryText)
-                GaugeRow(title: "电池", icon: data.battery?.symbol ?? "battery.0percent",
-                         percent: data.battery?.percentage.map(Double.init),
-                         color: multicolor ? .green : .primary,
-                         subtitle: data.battery?.statusText ?? "无电池信息")
-                    .padding(.vertical, 6)
+                resource(.battery, percent: data.battery?.percentage.map(Double.init),
+                         subtitle: data.battery?.statusText ?? "无电池信息",
+                         symbol: data.battery?.symbol ?? "battery.0percent")
             }
             .padding(.horizontal, 3)
             .padding(.top, 10)
@@ -175,9 +173,10 @@ struct DetailCard: View {
         .modifier(LiquidSurface(radius: 28))
     }
 
-    private func resource(_ metric: Metric, percent: Double?, subtitle: String? = nil) -> some View {
+    private func resource(_ metric: Metric, percent: Double?, subtitle: String? = nil,
+                          symbol: String? = nil) -> some View {
         let color = multicolor ? metric.tint : Color.primary
-        return GaugeRow(title: metric.rawValue, icon: metric.symbol, percent: percent,
+        return GaugeRow(title: metric.rawValue, icon: symbol ?? metric.symbol, percent: percent,
                         color: color, subtitle: subtitle)
             .padding(.vertical, 6)
             .background {

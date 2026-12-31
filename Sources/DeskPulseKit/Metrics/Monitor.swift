@@ -29,6 +29,7 @@ struct Snapshot {
     var usage: UtilizationSample?
     var battery: BatterySample?
     var rankings: [Metric: Ranking] = [:]
+    var energy = EnergyReport()
     var temperatures: [TemperatureReading]?
     var current: NetworkSample? { rates.last }
 
@@ -69,15 +70,19 @@ final class Monitor {
     private let utilization = UtilizationReader()
     private let battery = BatteryReader()
     private var rankingReader: RankingReader?
-    private lazy var thermometer = TemperatureReader()
+    private let energy: EnergyTracker
+    private let thermometer: TemperatureReader
     private var snapshot = Snapshot()
     private var showDetails = false
     private var lastTemperature = -Double.infinity
     private var clock: DispatchSourceTimer?
     private let dashboard: Dashboard
 
-    init(_ dashboard: Dashboard) {
+    init(_ dashboard: Dashboard, energyDirectory: URL?) {
         self.dashboard = dashboard
+        let smc = SMCReader()
+        thermometer = TemperatureReader(smc: smc)
+        energy = EnergyTracker(directory: energyDirectory, hardware: HardwareReader(smc: smc))
     }
 
     func start() {
@@ -108,6 +113,9 @@ final class Monitor {
         snapshot.append(network.sample())
         snapshot.usage = utilization.sample()
         snapshot.battery = battery.sample()
+        if let report = energy.update(onBattery: snapshot.battery.map { !$0.onExternalPower }) {
+            snapshot.energy = report
+        }
         if let rankingReader { snapshot.rankings = rankingReader.sample() }
         if showDetails && ProcessInfo.processInfo.systemUptime - lastTemperature >= 2.8 {
             refreshTemperatures()
